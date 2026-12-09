@@ -83,6 +83,10 @@ func TestRightsizingRolesInInventoryAndPerformance(t *testing.T) {
 					t.Errorf("%s undersized: demand %d of %d MHz, %d of %d MB, balloon %d swapped %d, ready %d ms", vm.Name, w.demand, w.cpuCap, w.memory, w.memCap, w.balloon, w.swapped, w.ready)
 				}
 			case scenario.RoleOldSnapshot:
+				// the snapshot is what to reclaim; the VM's size fits its load
+				if w.memory*100 < w.memCap*60 || w.demand*100 > w.cpuCap*95 {
+					t.Errorf("%s old snapshot: %d of %d MHz, %d of %d MB: not a right-sized load", vm.Name, w.demand, w.cpuCap, w.memory, w.memCap)
+				}
 				if snap == nil || len(snap.RootSnapshotList) != 1 {
 					t.Fatalf("%s has no old snapshot", vm.Name)
 				}

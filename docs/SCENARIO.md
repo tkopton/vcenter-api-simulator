@@ -243,7 +243,7 @@ percentages, a VM has one role, and the shares add up to at most 100.
 | `poweredOff` | 2 vCPU, 4 GiB | powered off from the start: no boot time, guest not running, zero quick stats and no performance samples |
 | `oversized` | 8 vCPU, 32 GiB | CPU usage and demand 3 to 7%, memory 12 to 18% used |
 | `undersized` | 2 vCPU, 4 GiB | CPU demand from 92% to 125% of the VM's capacity over the day (above 100% as turbo boost and contention allow), usage near full, 8 to 15% ready time; the memory the guest needs fills the VM, with paging, ballooning and swapping |
-| `oldSnapshot` | 2 vCPU, 4 GiB | one snapshot (a real snapshot object, tree and files) dated `snapshotAgeDays` back from when the simulator started, its file 5 to 40 GB |
+| `oldSnapshot` | 2 vCPU, 4 GiB | one snapshot (a real snapshot object, tree and files) dated `snapshotAgeDays` back from when the simulator started, its file 5 to 40 GB; the load of a right-sized VM (below), so its size is not what a tool finds to reclaim |
 
 Which VMs get a role is decided by a hash of each VM's identity, never by the
 other VMs, so a VM keeps its role across restarts and when VMs come and go. With
