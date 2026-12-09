@@ -787,9 +787,11 @@ func (e *Engine) Note(now time.Time, text string) {
 }
 
 // Reconcile drops what the engine remembers about hosts and VMs that are
-// no longer there, after the inventory was rebuilt.
+// no longer there, after the inventory was rebuilt, and follows those that
+// were renamed.
 func (e *Engine) Reconcile(w World) {
 	e.renameHosts(w)
+	e.renameVMs(w)
 	e.reconcileJobs(w)
 	hosts := map[string]bool{}
 	known := map[string]bool{}
@@ -882,6 +884,57 @@ func (e *Engine) renameHosts(w World) {
 			p.Pending[i] = name(p.Cluster, p.Pending[i])
 		}
 	}
+}
+
+// renameVMs gives every VM the engine remembers the name it has now. A VM
+// keeps its number when its cluster comes to be named for its datacenter
+// (a second datacenter was added, or the last but one removed) and when a
+// data directory from before that naming is started on, so it is found
+// again by cluster and number.
+func (e *Engine) renameVMs(w World) {
+	jw, ok := w.(JobWorld)
+	if !ok {
+		return
+	}
+	now := map[string]string{}
+	for _, c := range clusters(w) {
+		for _, n := range jw.VMNames(c.Key) {
+			now[c.Key+"|"+vmNumber(n)] = n
+		}
+	}
+	name := func(cluster, vm string) string {
+		if n, ok := now[cluster+"|"+vmNumber(vm)]; ok {
+			return n
+		}
+		return vm
+	}
+	s := &e.State
+	for i := range s.Off {
+		s.Off[i].VM = name(s.Off[i].Cluster, s.Off[i].VM)
+	}
+	for i := range s.Jobs.Snapshots {
+		s.Jobs.Snapshots[i].VM = name(s.Jobs.Snapshots[i].Cluster, s.Jobs.Snapshots[i].VM)
+	}
+	if b := s.Jobs.Backup; b != nil {
+		for i := range b.Pending {
+			b.Pending[i] = name(b.Cluster, b.Pending[i])
+		}
+	}
+	for i := range s.Jobs.Crashes {
+		x := &s.Jobs.Crashes[i]
+		for j := range x.VMs {
+			x.VMs[j] = name(x.Cluster, x.VMs[j])
+		}
+	}
+}
+
+// vmNumber is the part of a VM's name that no renaming of its cluster
+// changes: "vm-007" of "dc-02-cluster-01-vm-007".
+func vmNumber(vm string) string {
+	if i := strings.LastIndex(vm, "-vm-"); i >= 0 {
+		return vm[i+1:]
+	}
+	return vm
 }
 
 // short is a host's name without its domain.

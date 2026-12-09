@@ -322,8 +322,12 @@ type Device struct {
 
 // VM is a virtual machine on the cluster's vSAN datastore.
 type VM struct {
-	Index         int
-	Name          string
+	Index int
+	Name  string
+	// Short is the VM's name within its datacenter (cluster-01-vm-001): what
+	// its key, its disk files and its .vmx file carry, whatever the VM is
+	// called in vCenter.
+	Short         string
 	Key           string
 	Serial        int
 	Cluster       *Cluster
@@ -762,6 +766,7 @@ func generateVM(r *registry.Registry, cl *Cluster, n int) *VM {
 	vm := &VM{
 		Index:    n - 1, // the VM's number less one; with VMs removed it is not its place in Cluster.VMs
 		Name:     fmt.Sprintf("%s-vm-%03d", cl.Name, n),
+		Short:    short,
 		Key:      key,
 		Serial:   r.Serial("vm/" + key),
 		Cluster:  cl,

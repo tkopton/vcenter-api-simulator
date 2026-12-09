@@ -569,3 +569,63 @@ func TestReconcileFollowsAHostRenamedByTheDomain(t *testing.T) {
 		t.Errorf("patch = %+v, want host %s pending %v", p, to[1], []string{to[0], to[2]})
 	}
 }
+
+// named is a world whose VMs can be asked for by name, as the one Activity
+// runs on can; only VMNames matters to Reconcile.
+type named struct{ *world }
+
+func (w named) VMNames(cluster string) []string {
+	return w.vms(cluster, func(string, string) bool { return true })
+}
+func (named) SnapshotVM(string, string) error                     { return nil }
+func (named) RemoveBackup(string, string) error                   { return nil }
+func (named) PatchHost(string, string) error                      { return nil }
+func (named) FinishReboot(string, string) error                   { return nil }
+func (named) CrashHost(string, string) ([]string, error)          { return nil, nil }
+func (named) RestartVMs(string, string, []string) ([]Move, error) { return nil, nil }
+func (named) RecoverHost(string, string) error                    { return nil }
+
+// A cluster comes to be named for its datacenter when a second datacenter
+// is added, and goes back when there is one again. Its VMs keep their
+// numbers, so the engine finds each one it remembers under its new name.
+func TestReconcileFollowsVMsRenamedForTheirDatacenter(t *testing.T) {
+	for _, to := range []string{"dc-01-", ""} {
+		from := "dc-01-"
+		if to != "" {
+			from = ""
+		}
+		w := newWorld(2, 3, 2)
+		for _, key := range w.keys {
+			at := map[string]string{}
+			for vm, h := range w.at[key] {
+				at[to+vm] = h
+			}
+			w.at[key] = at
+		}
+		one, two := w.keys[0], w.keys[1]
+		was := func(cluster, n int) string { return fmt.Sprintf("%scluster-%02d-vm-%03d", from, cluster, n) }
+		now := func(cluster, n int) string { return fmt.Sprintf("%scluster-%02d-vm-%03d", to, cluster, n) }
+		e := New("seed", time.UTC, Defaults(12))
+		// VM 2 is remembered in both clusters: a number is only ever looked
+		// for in its own cluster
+		e.State.Off = []OffVM{{Cluster: one, VM: was(1, 2), On: 9}, {Cluster: two, VM: was(2, 2), On: 9}, {Cluster: one, VM: was(1, 99), On: 9}}
+		e.State.Jobs.Snapshots = []Backup{{Cluster: two, VM: was(2, 1), Until: 9}}
+		e.State.Jobs.Backup = &BackupJob{Cluster: two, Pending: []string{was(2, 3), was(2, 4)}, Batch: 1}
+		e.State.Jobs.Crashes = []CrashJob{{Cluster: one, Host: w.hosts[one][0], VMs: []string{was(1, 1), was(1, 4)}, Restart: 3, Return: 9}}
+		e.Reconcile(named{w})
+		// a VM that is gone keeps the name it was remembered by, and is
+		// dropped when it is next looked for
+		if want := []OffVM{{Cluster: one, VM: now(1, 2), On: 9}, {Cluster: two, VM: now(2, 2), On: 9}, {Cluster: one, VM: was(1, 99), On: 9}}; !reflect.DeepEqual(e.State.Off, want) {
+			t.Errorf("to %q: off = %+v, want %+v", to, e.State.Off, want)
+		}
+		if s := e.State.Jobs.Snapshots; len(s) != 1 || s[0].VM != now(2, 1) {
+			t.Errorf("to %q: snapshots = %+v, want %s", to, s, now(2, 1))
+		}
+		if b := e.State.Jobs.Backup; b == nil || !reflect.DeepEqual(b.Pending, []string{now(2, 3), now(2, 4)}) {
+			t.Errorf("to %q: backup = %+v, want pending %v", to, b, []string{now(2, 3), now(2, 4)})
+		}
+		if c := e.State.Jobs.Crashes; len(c) != 1 || !reflect.DeepEqual(c[0].VMs, []string{now(1, 1), now(1, 4)}) {
+			t.Errorf("to %q: crashes = %+v, want VMs %v", to, c, []string{now(1, 1), now(1, 4)})
+		}
+	}
+}

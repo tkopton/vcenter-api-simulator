@@ -186,10 +186,15 @@ console settings carry over.
 - With more than one datacenter, clusters and VMs are now named for their
   datacenter the same way their vSAN datastores are: `dc-02-cluster-01` and
   `dc-02-cluster-01-vm-001`, instead of a `cluster-01` and `cluster-01-vm-001` in
-  every datacenter. With one datacenter nothing changes. Only the names change:
-  the MoRefs, UUIDs, host names and VM disk files stay the same, so tools keep
-  their history and show the new names; a saved configuration that names a
-  cluster or VM must be updated.
+  every datacenter. With one datacenter nothing changes. The MoRefs, UUIDs, host
+  names, VM MAC addresses and the VMs' disk and `.vmx` files stay the same, so
+  tools keep their history and show the new names; a saved configuration that
+  names a cluster or VM must be updated. What follows a VM's new name: its
+  guest host name (`dc-02-cluster-01-vm-001.sim.invalid`, so no two VMs share
+  one any more), its `.nvram` file, which moves down the VM's file list in
+  `layoutEx`, so the file keys there change, and the file of its nightly backup
+  snapshot while it has one. Adding a second datacenter later renames the
+  clusters and VMs of the first the same way.
 - Each cluster's vSAN datastore is now named for the cluster, for example
   `cluster-05-vsanDatastore`, instead of `vsanDatastore` / `vsanDatastore (1)`.
   With more than one datacenter the datacenter's name comes first

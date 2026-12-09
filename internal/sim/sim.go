@@ -175,6 +175,10 @@ func New(opts Options) (*Simulator, error) {
 	content.About = aboutInfo(cat, topo)
 	m := &simulator.Model{ServiceContent: content, RootFolder: vpx.RootFolder}
 	if err := m.Create(); err != nil {
+		if m.Service != nil {
+			// the model made its temporary directory before it failed
+			m.Remove()
+		}
 		return nil, fmt.Errorf("sim: create model: %w", err)
 	}
 	s := &Simulator{Topology: topo, Catalog: cat, model: m, registry: opts.Registry, dcs: map[*topology.Datacenter]*dcRefs{}, hosts: map[*topology.Host]*simulator.HostSystem{}}
@@ -785,8 +789,12 @@ func (s *Simulator) createVM(ctx *simulator.Context, refs *ClusterRefs, vm *topo
 	config := types.VirtualMachineConfigSpec{
 		Name:    vm.Name,
 		GuestId: string(types.VirtualMachineGuestOsIdentifierOtherGuest),
+		// The .vmx keeps the VM's name within its datacenter, as its disk
+		// files do and as a real vCenter leaves a renamed VM's files alone.
+		// vcsim draws the VM's MAC addresses from this path, so they stay
+		// the same too when the VM comes to be named for its datacenter.
 		Files: &types.VirtualMachineFileInfo{
-			VmPathName: fmt.Sprintf("[%s] %s/%s.vmx", cl.Datastore, vm.NamespaceUUID, vm.Name),
+			VmPathName: fmt.Sprintf("[%s] %s/%s.vmx", cl.Datastore, vm.NamespaceUUID, vm.Short),
 		},
 		NumCPUs:  int32(vm.CPUs),
 		MemoryMB: int64(vm.MemoryMB),

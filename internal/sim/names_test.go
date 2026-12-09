@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/vmware/govmomi/simulator"
-	"github.com/vmware/govmomi/vim25/mo"
 
 	"github.com/sentania/vcenter-api-simulator/internal/registry"
 	"github.com/sentania/vcenter-api-simulator/internal/scenario"
@@ -36,7 +35,7 @@ func TestClusterAndVMNamesDistinctAcrossDatacenters(t *testing.T) {
 	seen := map[string]string{}
 	for _, kind := range []string{"ClusterComputeResource", "VirtualMachine"} {
 		for _, e := range s.Life().reg.All(kind) {
-			name := e.(mo.Entity).Entity().Name
+			name := e.Entity().Name
 			if other, ok := seen[name]; ok {
 				t.Errorf("%s and %s are both named %q", other, kind, name)
 			}

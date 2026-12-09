@@ -33,6 +33,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -42,6 +43,7 @@ import (
 	"github.com/sentania/vcenter-api-simulator/internal/querylog"
 	"github.com/sentania/vcenter-api-simulator/internal/registry"
 	"github.com/sentania/vcenter-api-simulator/internal/scenario"
+	"github.com/sentania/vcenter-api-simulator/internal/scratch"
 	"github.com/sentania/vcenter-api-simulator/internal/serve"
 	"github.com/sentania/vcenter-api-simulator/internal/sim"
 	"github.com/sentania/vcenter-api-simulator/internal/storage"
@@ -60,6 +62,24 @@ func (m *multi) String() string     { return strings.Join(*m, ",") }
 func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
 func main() {
+	if err := run(); err != nil {
+		if stopping.Load() {
+			// Told to stop while still starting: the signal handler is
+			// removing the temporary files and ends the process. The error
+			// is the inventory build finding them gone, not a failed start.
+			select {}
+		}
+		log.Fatal(err)
+	}
+}
+
+// stopping is set when a stop signal arrives before the simulator serves.
+var stopping atomic.Bool
+
+// run serves until the process is told to stop. It returns instead of
+// exiting so that everything it started is closed, and the temporary files
+// removed, on an error as well as on a signal.
+func run() error {
 	var listen multi
 	flag.Var(&listen, "listen", "address to serve HTTPS on (repeatable; default 0.0.0.0:8443)")
 	scenarioPath := flag.String("scenario", "", "scenario file (YAML); default: the built-in one-cluster scenario")
@@ -125,7 +145,7 @@ func main() {
 		*lookupTrust = os.Getenv("VCSIM_LOOKUP_TRUST_CERT")
 	}
 	if *role != "" && *role != "administrator" && *role != "read-only" {
-		log.Fatal("-role must be administrator or read-only")
+		return errors.New("-role must be administrator or read-only")
 	}
 	if *dataDir == "" {
 		// the container image sets VCSIM_DATA to its state volume so a
@@ -137,14 +157,14 @@ func main() {
 	}
 	if *adminReset {
 		if err := os.Remove(filepath.Join(*dataDir, "console-password")); err != nil && !errors.Is(err, os.ErrNotExist) {
-			log.Fatal(err)
+			return err
 		}
 		fmt.Println("console password removed; the next visitor can claim the console")
-		return
+		return nil
 	}
 	if *showVersion {
 		fmt.Printf("vcsimulator %s (%s)\n", version, commit)
-		return
+		return nil
 	}
 	if len(listen) == 0 {
 		listen = multi{"0.0.0.0:8443"}
@@ -154,7 +174,7 @@ func main() {
 	var err error
 	if *scenarioPath != "" {
 		if sc, err = scenario.Load(*scenarioPath); err != nil {
-			log.Fatal(err)
+			return err
 		}
 	} else {
 		sc = scenario.Phase1(*seed)
@@ -164,16 +184,47 @@ func main() {
 		// the cardinality the scenario materializes, for scripts that need
 		// the expected counts (the acceptance harness, projections)
 		if err := json.NewEncoder(os.Stdout).Encode(describeTopology(topology.Generate(sc, registry.InMemory(sc.Seed)))); err != nil {
-			log.Fatal(err)
+			return err
 		}
-		return
+		return nil
 	}
+	// Listen for the signal before the inventory is built: a large one takes
+	// a while, and a stop during the build must clean up too. Once serving,
+	// the signal ends run and its deferred calls close everything.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	// Everything the simulated vCenter writes to temporary storage goes in
+	// one directory named for this instance: removed on the way out, and
+	// emptied here when a killed run left it behind.
+	tmp, err := scratch.Open(*dataDir)
+	if err != nil {
+		return err
+	}
+	defer tmp.Close()
+	if err := tmp.Use(); err != nil {
+		return err
+	}
+	serving, stop := make(chan struct{}), make(chan struct{})
+	go func() {
+		<-sig
+		// a second signal ends the process at once
+		signal.Stop(sig)
+		select {
+		case <-serving:
+			close(stop)
+		default:
+			stopping.Store(true)
+			tmp.Close()
+			os.Exit(0)
+		}
+	}()
+
 	cert, err := certificate(sc, *dataDir, *tlsDir, *tlsCert, *tlsKey, *names, *tlsManaged)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if _, err := sc.Credentials(); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	extra := map[string]string{}
 	if *username != "" {
@@ -184,7 +235,7 @@ func main() {
 	// Serve health and discovery before the potentially large inventory build.
 	vc, err := sc.VCenterVersion()
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	vimVersions := func(vc scenario.Version) string {
 		return sim.VimVersions(catalog.MustLoad().VimServiceVersions, vc.APIVersion)
@@ -193,7 +244,7 @@ func main() {
 	health.SetVersions(vimVersions(vc))
 	ls, err := serve.Listen(listen, health, cert)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer ls.Close()
 	start := time.Now()
@@ -210,14 +261,14 @@ func main() {
 		},
 	})
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer ctl.Close()
 
 	capture, err := querylog.NewCapture(*dataDir, *queryLog, querylog.Settings{Full: *queryLog != "", Unanswered: true, Stdout: *unansweredStdout, Debug: *debugCapture}, os.Stdout, volumeBytes(*dataDir),
 		querylog.Limits{MaxFileBytes: int64(*queryLogBytes), MaxFiles: *queryLogFiles, MaxTotal: int64(*queryLogTotal)})
 	if err != nil && !storage.Full(err) {
-		log.Fatal(err)
+		return err
 	}
 	var handler http.Handler = ctl
 	if err != nil {
@@ -233,7 +284,7 @@ func main() {
 		ln, err := net.Listen("tcp", *adminAddr)
 		switch {
 		case err != nil && adminSet:
-			log.Fatal(err)
+			return err
 		case err != nil:
 			// the default address is taken (another instance on this host):
 			// the API still serves, the console is off
@@ -242,7 +293,7 @@ func main() {
 		default:
 			adminHandler, err := admin.ProtectedHandler(ctl, strings.Split(*adminHosts, ","), *dataDir, os.Getenv("VCSIM_ADMIN_PASSWORD"), *adminSecure)
 			if err != nil {
-				log.Fatal(err)
+				return err
 			}
 			adminSrv = &http.Server{Handler: adminHandler, ReadHeaderTimeout: 30 * time.Second}
 			go func() {
@@ -275,9 +326,9 @@ func main() {
 		fmt.Printf("VCSIM_JSON %s\n", jsonLine(desc, a))
 	}
 
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-	<-sig
+	close(serving)
+	<-stop
+	return nil
 }
 
 // volumeBytes is the capacity of the state volume in bytes, so the log's cap
