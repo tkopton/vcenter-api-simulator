@@ -76,7 +76,8 @@ func TestWorkloadConservesLoadAcrossDay(t *testing.T) {
 				t.Fatal("host/datastore instances lost I/O")
 			}
 		}
-		varied[sum.cpu] = true
+		// what the VMs ask for: on this host, what they use is often all of it
+		varied[sum.demand] = true
 	}
 	if len(varied) < 100 || !spikes {
 		t.Fatalf("missing daily variation or contention: %d, %v", len(varied), spikes)
@@ -186,5 +187,87 @@ func TestPerformanceStateReadsRuntime(t *testing.T) {
 	frame = state.sample("runtime", at)
 	if state.nodes[vm.Self].active || frame[vm.Self].cpu != 0 {
 		t.Fatal("power state ignored")
+	}
+}
+
+// Overcommit by itself takes nothing away, as on ESXi: VMs whose configured
+// vCPUs and memory add up to more than their host's get all they ask for
+// while what they use fits. Only when they use more than the host has do they
+// share it: each gets less than it asks for and waits longer for it.
+func TestContentionFollowsUseNotConfiguredSize(t *testing.T) {
+	start := time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC)
+
+	// 12 VMs of 3 vCPUs and 8000 MB on a host of 40000 MHz and 200000 MB:
+	// 72000 MHz configured, about 1.8 to 1
+	roomy := workloadFixture()
+	h := roomy.hosts[0]
+	roomy.nodes[h].cpu, roomy.nodes[h].memory = 40000, 200000
+	fits := 0
+	for minute := 0; minute < 1440; minute += 15 {
+		at := start.Add(time.Duration(minute) * time.Minute)
+		frame := roomy.sample("test", at)
+		var asked int64
+		for _, n := range roomy.nodes {
+			if n.ref.Type == "VirtualMachine" {
+				asked += vmWorkload("test", n, at, 1, 1).cpu + 1
+			}
+		}
+		if asked > roomy.nodes[h].cpu {
+			continue
+		}
+		fits++
+		for _, n := range roomy.nodes {
+			if n.ref.Type == "VirtualMachine" {
+				if want := vmWorkload("test", n, at, 1, 1); frame[n.ref] != want {
+					t.Fatalf("%s at %s: overcommit alone took something away: %+v, asked for %+v", n.ref.Value, at.Format("15:04"), frame[n.ref], want)
+				}
+			}
+		}
+	}
+	if fits == 0 {
+		t.Fatal("the VMs never fit their host")
+	}
+
+	// the same VMs on 8000 MHz and 16000 MB often use more than the host has
+	tight := workloadFixture()
+	h = tight.hosts[0]
+	cpuShort, memShort := 0, 0
+	for minute := 0; minute < 1440; minute += 15 {
+		at := start.Add(time.Duration(minute) * time.Minute)
+		frame := tight.sample("test", at)
+		if frame[h].cpu > frame[h].cpuCap || frame[h].memory > frame[h].memCap {
+			t.Fatalf("%s: host past its capacity: %+v", at.Format("15:04"), frame[h])
+		}
+		var cpu, mem int64
+		for _, n := range tight.nodes {
+			if n.ref.Type == "VirtualMachine" {
+				want := vmWorkload("test", n, at, 1, 1)
+				cpu, mem = cpu+want.cpu+1, mem+want.memory+1
+			}
+		}
+		for _, n := range tight.nodes {
+			if n.ref.Type != "VirtualMachine" {
+				continue
+			}
+			w, want := frame[n.ref], vmWorkload("test", n, at, 1, 1)
+			if cpu > frame[h].cpuCap && (w.cpu >= want.cpu || w.demand < want.demand || w.ready <= want.ready) {
+				t.Fatalf("%s at %s: contended VM got %d of %d MHz asked (demand %d, ready %d, was %d)", n.ref.Value, at.Format("15:04"), w.cpu, want.cpu, w.demand, w.ready, want.ready)
+			}
+			if cpu <= frame[h].cpuCap && (w.cpu != want.cpu || w.ready != want.ready) {
+				t.Fatalf("%s at %s: CPU taken away while the VMs fit: %d of %d MHz", n.ref.Value, at.Format("15:04"), w.cpu, want.cpu)
+			}
+			if mem > frame[h].memCap && w.memory >= want.memory {
+				t.Fatalf("%s at %s: memory not reclaimed: %d of %d MB", n.ref.Value, at.Format("15:04"), w.memory, want.memory)
+			}
+		}
+		if cpu > frame[h].cpuCap {
+			cpuShort++
+		}
+		if mem > frame[h].memCap {
+			memShort++
+		}
+	}
+	if cpuShort == 0 || memShort == 0 {
+		t.Fatalf("the host was never short: CPU %d, memory %d times", cpuShort, memShort)
 	}
 }

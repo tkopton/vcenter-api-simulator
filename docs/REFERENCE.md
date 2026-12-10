@@ -504,8 +504,11 @@ including after a restart.
 The inventory supplies power state, connection state, maintenance mode, placement,
 hardware capacity, network interfaces and datastore membership. Powered-off VMs
 have no samples. VMs on unavailable hosts or hosts in maintenance mode contribute
-no load. A VM that moves takes its load with it. Host CPU and memory budgets cap
-usage when the VMs add up to more. Host values sum their VMs, clusters sum hosts,
+no load. A VM that moves takes its load with it. As on ESXi, configuring more
+vCPUs or memory than a host has (overcommit) takes nothing away by itself: VMs
+get what they ask for while what they use fits the host. When the VMs on a host
+use more CPU or memory than it has, each gets the same share of what it asks
+for, its ready time rises and its demand stays what it asked for. Host values sum their VMs, clusters sum hosts,
 and datacenters sum clusters. Datastore I/O is split among each VM's datastores,
 and unused datastores have zero I/O. Datastore capacity, used and provisioned
 counters use the same space as the datastore summary, vSAN capacity reads and each

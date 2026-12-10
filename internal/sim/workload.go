@@ -292,16 +292,27 @@ func (n *workloadNode) built() (cpu, memory int64, cpus int) {
 }
 
 // sample computes each VM once and sums the same integer values into its host,
-// cluster, datacenter and datastores. Capacity budgets prevent overcommit from
-// manufacturing usage above physical capacity. The snapshot is request-local.
+// cluster, datacenter and datastores. The snapshot is request-local.
+//
+// A host gives its VMs what they ask for until together they use more than it
+// has, as ESXi does: configured vCPUs and memory beyond the host's (overcommit)
+// take nothing away by themselves. When the VMs on a host use more CPU or
+// memory than it has, each gets the same share of what it uses, so usage never
+// exceeds physical capacity; it still demands what it asked for, and waits
+// longer (ready time) for the CPU it does not get.
 func (s *performanceState) sample(seed string, t time.Time) map[perfRef]workload {
 	out := make(map[perfRef]workload, len(s.nodes))
+	asked := map[perfRef]workload{}
 	budgets := map[perfRef][2]int64{}
 	for _, n := range s.nodes {
 		if n.ref.Type == "VirtualMachine" && n.active {
+			w := vmWorkload(seed, n, t, 1, 1)
+			asked[n.ref] = w
+			// one more than each rounded value, so the shares never round up
+			// past the host
 			b := budgets[n.host]
-			b[0] += n.cpu
-			b[1] += n.memory
+			b[0] += w.cpu + 1
+			b[1] += w.memory + 1
 			budgets[n.host] = b
 		}
 	}
@@ -315,7 +326,10 @@ func (s *performanceState) sample(seed string, t time.Time) map[perfRef]workload
 			cpuScale = math.Min(1, float64(h.cpu)/float64(max(1, b[0])))
 			memScale = math.Min(1, float64(h.memory)/float64(max(1, b[1])))
 		}
-		w := vmWorkload(seed, n, t, cpuScale, memScale)
+		w, ok := asked[n.ref]
+		if !ok || cpuScale < 1 || memScale < 1 {
+			w = contended(vmWorkload(seed, n, t, cpuScale, memScale), asked[n.ref], cpuScale, memScale)
+		}
 		out[n.ref] = w
 		if n.active {
 			h := out[n.host]
@@ -389,4 +403,21 @@ func (s *performanceState) sample(seed string, t time.Time) map[perfRef]workload
 
 func datastoreInstanceRef(parent, store perfRef) perfRef {
 	return perfRef{Type: "DatastoreInstance", Value: parent.String() + "/" + store.Value}
+}
+
+// contended is a VM's workload on a host its VMs ask more of than it has:
+// w was computed with the host's shares (cpuScale, memScale of what each VM
+// uses), asked without them. The VM gets no more than its share, demands
+// what it asked for and waits for the rest.
+func contended(w, asked workload, cpuScale, memScale float64) workload {
+	if asked.cpuCap == 0 {
+		return w // not running
+	}
+	w.cpu = min(w.cpu, int64(float64(asked.cpu+1)*cpuScale))
+	w.memory = min(w.memory, int64(float64(asked.memory+1)*memScale))
+	w.activeMemory = min(w.activeMemory, w.memory)
+	w.demand = max(w.demand, asked.demand)
+	w.ready += int64(.3 * (1 - cpuScale) * 20000 * float64(w.vcpus))
+	w.wait = max(0, 20000*w.vcpus-w.usedCPU-w.ready)
+	return w
 }
