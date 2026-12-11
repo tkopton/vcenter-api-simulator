@@ -44,7 +44,10 @@ function detailScreen(key) {
         <div class="m-grid m-g21">${card('Hosts', html`${table([{ h: 'Host', k: 'n' }, { h: 'Version', k: 'v' }, { h: 'VMs', k: 'vms', cls: 'num' }, { h: 'Disks', k: 'd' }, { h: 'State', k: 'st' }], rows)}
             ${tail ? html`<div class="m-pager"><span>Showing hosts ${from + 1} to ${n} of ${n}, so that every new one is in view.</span>${btn('Show from the first host', 'hostsTop')}</div>` : pager(ctx, 'h-' + c.key, n, per)}
             ${c.canShrink ? '' : html`<p class="m-small" style="margin-top:8px">This cluster has ${plural(n, 'host')}, the fewest vSAN allows, so none can be removed.</p>`}`, plural(n, 'host'))}
-          <div class="m-stack">${card('Storage this cluster uses', html`<ul class="m-list"><li><div class="grow"><div class="t">Its own ${c.vsan} datastore</div><div class="d">${own}</div></div></li>
+          <div class="m-stack">${card('VM load profiles', html`${c.profilesUsed ? html`<dl class="m-kv">${c.profiles.filter((p) => p.n > 0).map((p) => html`<dt>${p.label}</dt><dd>${plural(p.n, 'VM')}</dd>`)}</dl>`
+                : html`<p class="m-lead">Every VM has the simulator's mixed load: some nearly idle, some busy.</p>`}
+              <div class="m-row" style="margin-top:8px">${lbtn('Change VM load profiles', `/cluster/${c.key}/vm-profiles`)}</div>`)}
+            ${card('Storage this cluster uses', html`<ul class="m-list"><li><div class="grow"><div class="t">Its own ${c.vsan} datastore</div><div class="d">${own}</div></div></li>
               ${c.storage.map((s) => html`<li><div class="grow"><div class="t">${link(s.name, '/storage/' + s.id)}</div><div class="d">${s.detail}</div></div></li>`)}</ul>
               <div class="m-row" style="margin-top:8px">${lbtn('Add an iSCSI datastore', '/storage/add-iscsi?cluster=' + encodeURIComponent(c.key))}${lbtn('Add an NFS datastore', '/storage/add-nfs?cluster=' + encodeURIComponent(c.key))}</div>`)}
             ${card('Other things you can do', html`<div class="m-row">${lbtn('Change host hardware', `/cluster/${c.key}/hardware`)}${lbtn('Change versions', '/versions/cluster/' + c.key)}${btn('Remove this cluster…', 'removeCluster')}</div>
@@ -84,7 +87,7 @@ export default {
       return listScreen;
     }
     const key = `${p[1]}/${p[2]}`;
-    if (['add-hosts', 'remove-hosts', 'hardware'].includes(p[3])) return taskScreen(p[3], { ...q, cluster: key }, 'clusters', 'Clusters');
+    if (['add-hosts', 'remove-hosts', 'hardware', 'vm-profiles'].includes(p[3])) return taskScreen(p[3], { ...q, cluster: key }, 'clusters', 'Clusters');
     return detailScreen(key);
   },
 };

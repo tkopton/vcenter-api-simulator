@@ -114,6 +114,14 @@ func shapeOff(obj *simulator.VirtualMachine) {
 	obj.GuestHeartbeatStatus = types.ManagedEntityStatusGray
 }
 
+// snapshotIDs is where the ids of old snapshots built with the inventory
+// begin, far above any the inventory itself uses; each VM has a block of
+// snapshotIDStep from there, by its serial.
+const (
+	snapshotIDs    = int64(1) << 32
+	snapshotIDStep = 64
+)
+
 // takeOldSnapshot gives a VM with the oldSnapshot role its snapshot: a real
 // one, made by vcsim's snapshot implementation so that the snapshot object,
 // tree and file layout are all there, then dated back by the VM's snapshot
@@ -122,6 +130,21 @@ func shapeOff(obj *simulator.VirtualMachine) {
 func (s *Simulator) takeOldSnapshot(ctx *simulator.Context, obj *simulator.VirtualMachine, vm *topology.VM) error {
 	if vm.Role != scenario.RoleOldSnapshot {
 		return nil
+	}
+	if s.tasks != nil {
+		// While the inventory is built, the snapshot and its task take their
+		// ids from a block of their own, set by the VM's serial. The VM's
+		// inventory step so keeps the id range it was first built with
+		// (registry): a VM the console gives an old snapshot later still
+		// fits it, and the snapshot keeps its id across restarts.
+		back, err := counter(ctx)
+		if err != nil {
+			return err
+		}
+		if err := setCounter(ctx, snapshotIDs+int64(vm.Serial)*snapshotIDStep); err != nil {
+			return err
+		}
+		defer func() { _ = setCounter(ctx, back) }()
 	}
 	body := obj.CreateSnapshotTask(ctx, &types.CreateSnapshot_Task{This: obj.Self, Name: vm.SnapshotName, Description: "Left behind after a change; nobody removed it."})
 	if f := body.Fault(); f != nil {
@@ -253,4 +276,25 @@ func roleWorkload(role string, n *workloadNode, w *workload, day, drift, cpuScal
 	w.wait = max(0, 20000*int64(n.cpus)-w.usedCPU-w.ready)
 	w.ios = max(1, (w.read+w.write)/32)
 	w.latency = int64(900+4000*usage) * w.ios
+}
+
+// SnapshotIDs is the id of the root snapshot of every VM that has one, by VM
+// name.
+func (s *Simulator) SnapshotIDs() map[string]string {
+	ctx := s.model.Service.Context
+	out := map[string]string{}
+	for _, refs := range s.Clusters {
+		for _, ref := range refs.VMs {
+			obj, ok := ctx.Map.Get(ref).(*simulator.VirtualMachine)
+			if !ok {
+				continue
+			}
+			ctx.WithLock(obj, func() {
+				if obj.Snapshot != nil && len(obj.Snapshot.RootSnapshotList) > 0 {
+					out[obj.Name] = obj.Snapshot.RootSnapshotList[0].Snapshot.Value
+				}
+			})
+		}
+	}
+	return out
 }

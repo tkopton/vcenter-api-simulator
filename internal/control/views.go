@@ -527,6 +527,10 @@ type ClusterDetail struct {
 	Only      bool `json:"only"`
 	CanShrink bool `json:"canShrink"`
 	CanGrow   bool `json:"canGrow"`
+	// Profiles is how many VMs have each load profile; ProfilesUsed is
+	// false while every VM has the simulator's mixed load.
+	Profiles     []ProfileCount `json:"profiles"`
+	ProfilesUsed bool           `json:"profilesUsed"`
 }
 
 func hostState(h life.Host) string {
@@ -555,6 +559,7 @@ func (c *Controller) Cluster(key string) (*ClusterDetail, error) {
 	v := &ClusterDetail{Key: cl.Key, Name: cl.Name, DC: cl.Datacenter.Name, VSAN: vsanName(cl.Spec.Architecture), Version: label, VMs: len(cl.LiveVMs()),
 		Hosts: []HostRow{}, Storage: []ClusterStorage{}, Local: scenario.Int(cl.Spec.Host.LocalDevices), VsanID: cl.VsanUUID,
 		Only: len(r.topo.Clusters()) == 1, CanShrink: len(cl.Hosts) > scenario.MinHosts, CanGrow: len(cl.Hosts) < maxHosts}
+	v.Profiles, v.ProfilesUsed = clusterProfiles(cl)
 	var refs []string
 	if cr := r.sim.Cluster(key); cr != nil {
 		v.ID = cr.Ref.Value

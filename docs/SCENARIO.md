@@ -292,6 +292,15 @@ tool did. Resizing a VM back to its role's size removes its entry. In VCF
 Operations, actions run only when the vCenter's account allows them (the cloud
 account's "Enable Actions"), and the VM must be one the simulator built: a VM a
 tool created is not tracked.
+### Setting profiles in the console
+
+Each cluster's page in the control console shows how many of its VMs have each
+profile, and **Change VM load profiles** sets the counts. VMs that keep a
+profile keep it; the ones that need one are taken from the VMs without a profile,
+lowest numbers first, so the VMs the cluster was built with go before any
+Activity added. The counts are stored as `vmRoles` pins with the cluster's shares
+at zero, so they stay exact while Activity adds and removes VMs, and every other
+VM in the cluster gets the right-sized load.
 
 ## Sizing a scenario
 
@@ -375,6 +384,7 @@ resumes unless the scenario file changed since, in which case the file wins.
 |---|---|---|
 | Add a cluster | `datacenters[].clusters` + N, and an entry under `clusters:` with its hosts, VMs per host and vSAN type | existing unchanged |
 | Add hosts, Change host hardware | the cluster's entry under `clusters:` | kept; new hosts and VMs get new serials |
+| Change VM load profiles | the cluster's entry under `clusters:`: `vmRoles` pins exactly the VMs that have a profile, and `vms.rightsizing` is set with no shares, so the counts are exact and every other VM gets the right-sized load | every VM keeps its name and serials; an old snapshot takes its id from a block of its own, so a VM given one later keeps its own |
 | Remove hosts | `removedHosts` on the cluster's entry: the host numbers left out | the other hosts keep their names and serials; a removed number is not reused |
 | Remove a cluster | the key under `removed:` | the cluster's serials remain reserved |
 | Activity adds a VM, or removes one | `addedVMs` and `removedVMs` on the cluster's entry: the VM numbers added beyond the ones its hosts generate, and the numbers left out. `vmHigh` is the highest VM number the cluster has used, written when hosts are removed after Activity was started so that those hosts' VM numbers are not given to new VMs. The lists only grow: a number stays reserved. | every other VM keeps its name and serials; a number is never used twice, and a rebuild makes an added VM again with the same identities. The vCenter is not rebuilt. |

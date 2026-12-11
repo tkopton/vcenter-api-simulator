@@ -137,6 +137,21 @@ test('Clusters lists, finds and marks what is new', () => {
   assert.match(text(clusters.screen(['clusters'], {}).render(ctx, d)), /No cluster is called "nope"/);
 });
 
+test('A cluster page shows its VM load profiles and leads to changing them', () => {
+  const c = { key: 'dc-01/cluster-01', name: 'cluster-01', dc: 'dc-01', vsan: 'vSAN ESA', version: 'ESX 9.1.1', vms: 12, local: 1, id: 'domain-c1', vsanId: 'v', only: false, canShrink: true, canGrow: true,
+    hosts: [{ name: 'esx01', version: 'ESX 9.1.1', vms: 3, disks: '1 vSAN, 1 local', state: 'Connected', id: 'host-1' }], storage: [],
+    profiles: [{ label: 'Idle', n: 2 }, { label: 'Powered off', n: 0 }, { label: 'Oversized', n: 1 }, { label: 'Undersized', n: 0 }, { label: 'With an old snapshot', n: 1 }, { label: 'Right-sized', n: 8 }], profilesUsed: true };
+  const ctx = { ...ctxOf(homeView), mark: () => '' };
+  const screen = clusters.screen(['cluster', 'dc-01', 'cluster-01'], {});
+  const out = screen.render(ctx, c);
+  clean(out, 'Cluster page');
+  assert.match(text(out), /Idle\s*2 VMs/); assert.match(text(out), /Right-sized\s*8 VMs/);
+  assert.ok(!/Powered off/.test(text(out)), 'profiles no VM has are left out');
+  assert.ok(String(out).includes('#/cluster/dc-01/cluster-01/vm-profiles'), 'the card leads to its task');
+  const mixed = screen.render(ctx, { ...c, profilesUsed: false });
+  assert.match(text(mixed), /Every VM has the simulator's mixed load/);
+});
+
 test('Requests leads with the verdict and lists problems with what happened', () => {
   const d = {
     verdict: { tone: 'bad', big: '4 kinds of request are not being answered.', line: 'The tool at 10.20.0.31 ("pack") is connected. It carried on collecting without them.' },
@@ -207,6 +222,7 @@ test('every task draws its questions and its summary', async () => {
     'replace-everything': { values: { start: 'own', dcs: 1, per: 10, hmin: 4, hmax: 16, vmin: 2, vmax: 8, mix: 'ESA', key: 'lab-a' }, options: { minHosts: 3, maxHosts: 64 } },
     'add-hosts': { values: { cluster: 'dc-01/cluster-01', n: 2 }, options: { max: 60 } },
     'remove-hosts': { values: { cluster: 'dc-01/cluster-01', pick: [] }, options: { hosts: ['esx01', 'esx02', 'esx03', 'esx04'], minHosts: 3 } },
+    'vm-profiles': { values: { cluster: 'dc-01/cluster-01', idle: 2, poweredOff: 1, oversized: 1, undersized: 1, oldSnapshot: 1 }, options: { vms: 12, ageMin: 20, ageMax: 120 } },
     hardware: { values: { cluster: 'dc-01/cluster-01', cpu: 32, nics: 2, disks: 1, local: 1, vms: 8, vdisks: 1, dedup: true, comp: true }, options: { esa: true } },
     'add-iscsi': { values: { cluster: 'dc-01/cluster-01', name: 'iscsi-ds-1', size: 2, unit: 'TB', full: 'Half full', edit: true, server: '10.0.50.21', port: 3260, target: 'iqn.x' }, options: { clusters: [['dc-01/cluster-01', 'cluster-01 (4 hosts, dc-01)']], targets: {}, full: ['Empty', 'Half full'] } },
     'add-nfs': { values: { dc: 'dc-01', who: 'some', pick: [], name: 'nfs-ds-1', size: 4, unit: 'TB', full: 'Empty', edit: false, server: 's', folder: '/exports/nfs-ds-1' }, options: { dcs: ['dc-01', 'dc-02'], clusters: { 'dc-01': [['dc-01/cluster-01', 'cluster-01']] }, full: ['Empty'] } },
@@ -255,6 +271,7 @@ test('"Try again" restores the failed change on every task route', async () => {
     [versions, ['versions', 'cluster', 'dc-01', 'cluster-01'], 'cluster-versions', { cluster: 'dc-01/cluster-01', mode: 'same', ver: '9.1.1', low: '9.0', pick: [], allow: false }, { mode: 'mixed', pick: ['esx01'] }],
     [users, ['users', 'edit', 'tool-1@vsphere.local'], 'change-user', { name: 'tool-1@vsphere.local', role: 'read', pw: '' }, { role: 'full' }],
     [clusters, ['cluster', 'dc-01', 'cluster-01', 'add-hosts'], 'add-hosts', { cluster: 'dc-01/cluster-01', n: 2 }, { n: 7 }],
+    [clusters, ['cluster', 'dc-01', 'cluster-01', 'vm-profiles'], 'vm-profiles', { cluster: 'dc-01/cluster-01', idle: 0, poweredOff: 0, oversized: 0, undersized: 0, oldSnapshot: 0 }, { idle: 3 }],
     [clusters, ['clusters', 'add'], 'add-cluster', { dc: 'dc-01', hosts: 4, vms: 8, vsan: 'ESA', count: 1 }, { hosts: 12 }],
   ];
   for (const [mod, parts, kind, values, failed] of routes) {
