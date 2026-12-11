@@ -75,6 +75,11 @@ const FIELDS = {
     field(F, 'VMs on each host', numb(F, 'vms', 0, 200), '', 'vms'), field(F, 'Virtual disks per VM', numb(F, 'vdisks', 1, 16), '', 'vdisks'))}
     ${O.esa ? html`<div class="m-field"><span class="lbl">Space saving</span>${check(F, 'dedup', 'Use deduplication')}${check(F, 'comp', 'Use compression')}</div>` : ''}`,
 
+  'vm-profiles': (F, O) => html`${grid2(field(F, 'Idle', numb(F, 'idle', 0, O.vms), 'Almost no CPU or I/O: a candidate to reclaim.', 'idle'), field(F, 'Powered off', numb(F, 'poweredOff', 0, O.vms), 'Off from the start: its disks are a candidate to reclaim.', 'poweredOff'),
+    field(F, 'Oversized', numb(F, 'oversized', 0, O.vms), '8 vCPUs and 32 GB for a few percent of use.', 'oversized'), field(F, 'Undersized', numb(F, 'undersized', 0, O.vms), '2 vCPUs and 4 GB, short of both.', 'undersized'),
+    field(F, 'With an old snapshot', numb(F, 'oldSnapshot', 0, O.vms), `A snapshot ${O.ageMin} to ${O.ageMax} days old.`, 'oldSnapshot'))}
+    <p class="m-small">Out of ${plural(O.vms, 'VM')}. The others get a load their size fits, so a capacity tool keeps them as they are.</p>`,
+
   'add-iscsi': (F, O) => html`${field(F, 'Which cluster will use it?', sel(F, 'cluster', O.clusters), 'One cluster only. To share a datastore between clusters, add an NFS datastore instead.', 'cluster')}
     ${field(F, 'Name of the datastore', text(F, 'name'), 'Small letters, numbers and hyphens.', 'name')}${sizeFields(F, O)}
     ${conn(F, html`<div class="m-grid m-g2" style="margin-top:8px">${field(F, 'Storage server address', text(F, 'server'), '', 'server')}${field(F, 'Port', numb(F, 'port', 1, 65535), 'Usually 3260.', 'port')}</div>${field(F, 'Target name', text(F, 'target'), 'The name the storage server gives this storage. It starts with iqn.', 'target')}`)}`,
