@@ -1,0 +1,13 @@
+seed: phase1
+datacenters:
+  - name: dc-01
+    clusters: 1
+defaults:
+  hosts: 4
+  host: {threads: 16, domWorlds: 12, vsanPnics: 2, claimedDevices: 1, localDevices: 1}
+  vms:
+    perHost: 3
+    disksPerVM: 1
+clusters:
+  - key: dc-01/cluster-01
+    vmRoles: {2: idle, 3: poweredOff, 4: oversized, 5: undersized, 6: oldSnapshot, 7: idle}
